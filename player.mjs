@@ -291,21 +291,28 @@ function renderTime() {
   seek.value = video.currentTime;
   get('elapsed').textContent = formatTime(video.currentTime);
   seek.setAttribute('aria-valuetext', get('elapsed').textContent);
-  get('played').style.width = `${Math.min(100, video.currentTime / video.duration * 100)}%`;
+  get('timeline').style.setProperty('--played', `${Math.min(100, video.currentTime / video.duration * 100)}%`);
 }
 
 function renderBuffered() {
   const track = get('buffered');
-  track.replaceChildren();
-  if (!ready) return;
-  for (let index = 0; index < video.buffered.length; index++) {
-    const segment = document.createElement('span');
-    const start = video.buffered.start(index);
-    const end = video.buffered.end(index);
-    segment.style.left = `${start / video.duration * 100}%`;
-    segment.style.width = `${(end - start) / video.duration * 100}%`;
-    track.append(segment);
+  if (!ready) {
+    track.replaceChildren();
+    return;
   }
+  const { buffered, duration } = video;
+  for (let index = 0; index < buffered.length; index++) {
+    let segment = track.children[index];
+    if (!segment) {
+      segment = document.createElement('span');
+      track.append(segment);
+    }
+    const start = buffered.start(index);
+    const end = buffered.end(index);
+    segment.style.left = `${start / duration * 100}%`;
+    segment.style.width = `${(end - start) / duration * 100}%`;
+  }
+  while (track.children.length > buffered.length) track.lastElementChild.remove();
 }
 
 function seekTo(time) {
@@ -714,7 +721,9 @@ function handleSourceError() {
 }
 
 video.addEventListener('error', handleSourceError);
-video.addEventListener('progress', renderBuffered);
+for (const event of ['progress', 'timeupdate', 'canplay', 'seeked']) {
+  video.addEventListener(event, renderBuffered);
+}
 for (const event of ['timeupdate', 'seeked', 'pause', 'ended']) {
   video.addEventListener(event, () => {
     if (!ready) return;
