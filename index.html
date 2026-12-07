@@ -21,6 +21,7 @@
     <section id="player" aria-label="Video player">
       <div class="screen">
         <video id="video" playsinline preload="metadata" hidden aria-label="Google Drive video"></video>
+        <iframe id="preview" title="Google Drive preview" allow="autoplay; fullscreen" allowfullscreen hidden></iframe>
         <div id="empty">
           <svg width="52" height="52" viewBox="0 0 52 52" aria-hidden="true">
             <rect x="1" y="1" width="50" height="50" rx="14" fill="none" stroke="currentColor"/>
@@ -54,6 +55,8 @@
     <div class="feedback">
       <p id="status" role="status">Use a video shared as “Anyone with the link.”</p>
       <a id="drive-link" target="_blank" rel="noopener noreferrer" hidden>Open in Drive</a>
+      <button id="local-button" type="button" hidden>Choose downloaded video</button>
+      <input id="local-file" type="file" accept="video/*,.m4v,.mkv" hidden>
     </div>
     <p class="shortcuts"><kbd>Space</kbd> Play/pause <kbd>←</kbd> <kbd>→</kbd> Skip 10s <kbd>M</kbd> Mute <kbd>F</kbd> Fullscreen</p>
   </main>

@@ -16,6 +16,10 @@ const fullscreen = get('fullscreen');
 let current;
 let sourceIndex = 0;
 let ready = false;
+let localSource;
+const preview = get('preview');
+const localButton = get('local-button');
+const localFile = get('local-file');
 
 function formatTime(value) {
   const seconds = Math.floor(value);
@@ -105,6 +109,19 @@ function loadSource() {
   video.load();
 }
 
+function showNativePlayer() {
+  preview.hidden = true;
+  preview.removeAttribute('src');
+  localButton.hidden = true;
+  video.hidden = false;
+}
+
+function clearLocalSource() {
+  if (!localSource) return;
+  URL.revokeObjectURL(localSource);
+  localSource = undefined;
+}
+
 function loadVideo(value) {
   let next;
   try {
@@ -117,6 +134,7 @@ function loadVideo(value) {
   ready = false;
   controls.disabled = true;
   video.pause();
+  clearLocalSource();
   seek.value = 0;
   get('elapsed').textContent = '0:00';
   get('duration').textContent = '0:00';
@@ -129,7 +147,7 @@ function loadVideo(value) {
   sourceIndex = 0;
   link.href = current.view;
   link.hidden = false;
-  video.hidden = false;
+  showNativePlayer();
   get('empty').hidden = true;
   status.textContent = 'Loading video…';
   loadSource();
@@ -162,11 +180,21 @@ video.addEventListener('error', () => {
   savePosition();
   ready = false;
   controls.disabled = true;
-  if (++sourceIndex < current.sources.length) {
+  if (!localSource && ++sourceIndex < current.sources.length) {
     loadSource();
     return;
   }
-  status.textContent = 'Drive could not stream this file. Check link sharing and download access, or try an H.264 MP4.';
+  const failedLocalFile = Boolean(localSource);
+  clearLocalSource();
+  const embed = new URL(current.view);
+  embed.pathname = embed.pathname.replace(/\/view$/, '/preview');
+  preview.src = embed.href;
+  preview.hidden = false;
+  video.hidden = true;
+  localButton.hidden = false;
+  status.textContent = failedLocalFile
+    ? 'This browser could not play the selected file. Try an H.264 MP4.'
+    : 'Drive preview is active. To use custom controls and save your place, download the video in Drive and choose the file here.';
 });
 
 for (const event of ['timeupdate', 'seeked', 'pause', 'ended']) {
@@ -183,6 +211,18 @@ video.addEventListener('volumechange', () => {
   mute.textContent = video.muted ? 'Unmute' : 'Mute';
   volume.value = video.muted ? 0 : video.volume;
 });
+
+localButton.onclick = () => localFile.click();
+localFile.onchange = () => {
+  const file = localFile.files[0];
+  localFile.value = '';
+  if (!file || !current) return;
+  showNativePlayer();
+  localSource = URL.createObjectURL(file);
+  video.src = localSource;
+  video.load();
+  status.textContent = 'Loading video…';
+};
 
 window.addEventListener('pagehide', savePosition);
 document.addEventListener('visibilitychange', () => {

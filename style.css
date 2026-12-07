@@ -39,3 +39,4 @@ kbd { border: 1px solid #444750; border-radius: 4px; padding: .05em .35em; }
 #player:fullscreen .screen, #player.expanded .screen { flex: 1; aspect-ratio: auto; }
 @media (pointer: coarse) { .shortcuts { display: none; } }
 @media (max-width: 460px) { #volume { flex: 1; } #fullscreen { margin-left: 0; } }
+iframe { width: 100%; height: 100%; border: 0; }
