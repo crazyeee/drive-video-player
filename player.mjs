@@ -30,6 +30,7 @@ let hideTimer;
 let flashTimer;
 let rippleAnimation;
 let dragging = false;
+let keyboardNavigation = false;
 
 function read(key) {
   try {
@@ -138,7 +139,8 @@ function showControls() {
   if (!ready || video.paused) return;
   hideTimer = setTimeout(() => {
     const hovered = matchMedia('(hover: hover)').matches && controls.matches(':hover');
-    if (!dragging && menu.hidden && !hovered && !controls.querySelector(':focus-visible')) {
+    const keyboardFocus = keyboardNavigation && controls.contains(document.activeElement);
+    if (!dragging && menu.hidden && !hovered && !keyboardFocus) {
       player.classList.add('controls-hidden');
     }
   }, 2500);
@@ -617,6 +619,7 @@ video.addEventListener('pointerup', event => {
 });
 
 document.addEventListener('pointerdown', event => {
+  keyboardNavigation = false;
   if (!menu.hidden && !event.target.closest('#playback-menu, #playback-settings')) setMenu(false);
 });
 window.addEventListener('pagehide', savePosition);
@@ -626,6 +629,7 @@ document.addEventListener('visibilitychange', () => {
 document.addEventListener('fullscreenchange', updateFullscreen);
 
 document.addEventListener('keydown', event => {
+  if (event.key === 'Tab') keyboardNavigation = true;
   if (document.querySelector('dialog[open]')) return;
   if (event.key === 'Escape') {
     if (!menu.hidden) {
