@@ -124,10 +124,6 @@ kbd { display: inline-block; min-width: 23px; border-radius: 5px; padding: 2px 5
 #add-link { border: 1px solid #ffffff20; }
 #stage { position: relative; }
 #player { container-type: inline-size; }
-#stage:fullscreen, #stage.expanded { display: grid; place-items: center; width: 100%; height: 100%; background: #030304; overflow: hidden; }
-#stage.expanded { position: fixed; inset: 0; z-index: 10; }
-#stage:fullscreen #player, #stage.expanded #player { width: 100%; height: 100%; border-radius: 0; }
-#stage.rotated #player { width: 100vh; height: 100vw; width: 100dvh; height: 100dvw; position: absolute; top: 50%; left: 50%; margin: 0; transform: translate(-50%, -50%) rotate(90deg); }
 #buffered span { background: #ffffff86; }
 .stage-status, .buffer-spinner, .slow-prompt { position: absolute; z-index: 4; }
 .stage-status { top: 12px; left: 50%; width: max-content; max-width: calc(100% - 24px); transform: translate(-50%, -5px); border-radius: 12px; padding: 7px 12px; font-size: .86rem; text-align: center; opacity: 0; pointer-events: none; transition: opacity .24s, transform .24s; }
@@ -151,4 +147,109 @@ kbd { display: inline-block; min-width: 23px; border-radius: 5px; padding: 2px 5
   .toolbar .icon { width: clamp(27px, 8.5cqw, 34px); height: 44px; }
   .time { flex-direction: column; align-items: start; line-height: 1.15; gap: 0; }
   .time .separator { display: none; }
+}
+
+/* The fullscreen stage clips to the visible viewport; rotation only transforms its contents. */
+#stage:is(:fullscreen, :-webkit-full-screen, .expanded) {
+  position: fixed;
+  inset: 0;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: 100vw !important;
+  max-height: 100vh !important;
+  max-width: min(100dvw, var(--visible-width, 100dvw)) !important;
+  max-height: min(100dvh, var(--visible-height, 100dvh)) !important;
+  aspect-ratio: auto !important;
+  margin: 0;
+  overflow: hidden;
+  background: #000;
+}
+#stage.expanded { z-index: 10; }
+#stage:is(:fullscreen, :-webkit-full-screen, .expanded) #visible-stage {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: min(100%, var(--visible-width, 100dvw));
+  height: min(100%, var(--visible-height, 100dvh));
+  overflow: hidden;
+}
+#stage:is(:fullscreen, :-webkit-full-screen, .expanded) #player {
+  position: absolute;
+  inset: 0;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: 100%;
+  max-height: 100%;
+  aspect-ratio: auto !important;
+  margin: 0;
+  overflow: hidden;
+  border-radius: 0;
+  box-shadow: none;
+  background: #000;
+}
+#stage:is(:fullscreen, :-webkit-full-screen, .expanded).rotated #player {
+  inset: 50% auto auto 50%;
+  width: var(--visible-height, 100dvh) !important;
+  height: var(--visible-width, 100dvw) !important;
+  max-width: none;
+  max-height: none;
+  transform: translate(-50%, -50%) rotate(90deg);
+}
+#stage:is(:fullscreen, :-webkit-full-screen, .expanded) video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+#stage:is(:fullscreen, :-webkit-full-screen, .expanded) #player.fill video { object-fit: cover; }
+
+#controls, .timeline {
+  left: 0;
+  right: 0;
+  width: 100%;
+  max-width: 100vw;
+  box-sizing: border-box;
+}
+.control-group, .toolbar { min-width: 0; }
+#stage:is(:fullscreen, :-webkit-full-screen, .expanded) {
+  --controls-right: env(safe-area-inset-right, 0px);
+  --controls-bottom: env(safe-area-inset-bottom, 0px);
+  --controls-left: env(safe-area-inset-left, 0px);
+}
+#stage.rotated {
+  --controls-right: env(safe-area-inset-bottom, 0px);
+  --controls-bottom: env(safe-area-inset-left, 0px);
+  --controls-left: env(safe-area-inset-top, 0px);
+}
+#stage:is(:fullscreen, :-webkit-full-screen, .expanded) #controls {
+  position: absolute;
+  bottom: 0;
+  z-index: 40;
+  padding: 12px max(14px, var(--controls-right)) max(14px, var(--controls-bottom)) max(14px, var(--controls-left));
+}
+#stage.rotated :is(#controls, .timeline) { max-width: 100%; }
+#stage:is(:fullscreen, :-webkit-full-screen, .expanded) .popover {
+  z-index: 41;
+  right: max(16px, var(--controls-right));
+  bottom: calc(74px + max(14px, var(--controls-bottom)));
+  max-height: calc(100% - 84px - max(14px, var(--controls-bottom)));
+}
+#seek { touch-action: none; }
+@media (max-width: 640px) {
+  #theater, .volume-slider { display: none; }
+  #controls {
+    padding-right: max(6px, env(safe-area-inset-right, 0px));
+    padding-bottom: max(3px, env(safe-area-inset-bottom, 0px));
+    padding-left: max(6px, env(safe-area-inset-left, 0px));
+  }
+  .toolbar, .control-group { gap: 1px; }
+  .toolbar .icon { width: clamp(28px, 8.5vw, 36px); height: 44px; padding: 0; }
+  .time { margin-inline: 2px; gap: 2px; font-size: .7rem; }
+}
+@media (max-width: 340px) {
+  #pip { display: none; }
+}
+@media (orientation: landscape) and (max-height: 550px) {
+  main { padding-block: 0; }
+  #stage, #player { max-height: calc(100dvh - 68px); }
 }

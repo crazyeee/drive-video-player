@@ -408,14 +408,31 @@ function toggleMute() {
   flash(video.muted ? 'mute' : 'volume', video.muted ? 'Muted' : `${Math.round(video.volume * 100)}%`);
 }
 
+function fullscreenElement() {
+  return document.fullscreenElement || document.webkitFullscreenElement;
+}
+
 function isFullscreen() {
-  return document.fullscreenElement === stage || stage.classList.contains('expanded');
+  return fullscreenElement() === stage || stage.classList.contains('expanded');
+}
+
+function resizeFullscreen() {
+  if (!isFullscreen()) return;
+  const viewport = window.visualViewport;
+  const width = Math.min(window.innerWidth, viewport?.width || window.innerWidth);
+  const height = Math.min(window.innerHeight, viewport?.height || window.innerHeight);
+  stage.style.setProperty('--visible-width', `${width}px`);
+  stage.style.setProperty('--visible-height', `${height}px`);
+  stage.classList.toggle('rotated', rotated && !rotationPending && window.innerHeight > window.innerWidth);
 }
 
 function updateFullscreen() {
-  if (!isFullscreen() && rotated) clearRotation();
+  if (fullscreenElement() === stage) stage.classList.remove('expanded');
   const active = isFullscreen();
+  if (active) resizeFullscreen();
+  else clearRotation();
   setIcon(get('fullscreen'), active ? 'exitfull' : 'full', active ? 'Exit fullscreen' : 'Fullscreen');
+  showControls();
 }
 
 function clearRotation() {
@@ -428,11 +445,26 @@ function clearRotation() {
 
 async function enterFullscreen() {
   if (isFullscreen()) return;
-  if (stage.requestFullscreen) {
+  const request = stage.requestFullscreen || stage.webkitRequestFullscreen;
+  if (request) {
     try {
-      await stage.requestFullscreen();
-      updateFullscreen();
-      return;
+      const result = request.call(stage);
+      if (result) await result;
+      else if (!isFullscreen()) {
+        await new Promise(resolve => {
+          const timer = setTimeout(done, 400);
+          document.addEventListener('webkitfullscreenchange', done, { once: true });
+          function done() {
+            clearTimeout(timer);
+            document.removeEventListener('webkitfullscreenchange', done);
+            resolve();
+          }
+        });
+      }
+      if (isFullscreen()) {
+        updateFullscreen();
+        return;
+      }
     } catch {
       // Expand the stage when element fullscreen is unavailable.
     }
@@ -442,18 +474,24 @@ async function enterFullscreen() {
 }
 
 async function toggleFullscreen() {
-  if (isFullscreen()) {
-    clearRotation();
-    if (document.fullscreenElement === stage) await document.exitFullscreen();
-    else stage.classList.remove('expanded');
-    updateFullscreen();
-  } else await enterFullscreen();
+  if (!isFullscreen()) {
+    await enterFullscreen();
+    return;
+  }
+  clearRotation();
+  if (fullscreenElement() === stage) {
+    const exit = document.exitFullscreen || document.webkitExitFullscreen;
+    await exit.call(document);
+  } else stage.classList.remove('expanded');
+  updateFullscreen();
 }
 
 async function toggleRotation() {
+  showControls();
   if (rotationPending) return;
   if (rotated) {
     clearRotation();
+    resizeFullscreen();
     return;
   }
   rotationPending = true;
@@ -467,10 +505,12 @@ async function toggleRotation() {
       if (rotated && isFullscreen()) nativeOrientation = true;
       else screen.orientation?.unlock?.();
     } catch {
-      if (rotated && isFullscreen()) stage.classList.add('rotated');
+      // The viewport dimensions determine whether CSS rotation is needed.
     }
   } finally {
     rotationPending = false;
+    resizeFullscreen();
+    showControls();
   }
 }
 
@@ -809,45 +849,61 @@ for (const mode of ['fit', 'fill']) {
   };
 }
 
-function seekPreview(event) {
-  if (!ready) return;
+function seekFraction(event) {
   const box = seek.getBoundingClientRect();
-  const rotationFallback = stage.classList.contains('rotated');
-  const width = seek.offsetWidth;
-  const coordinate = rotationFallback ? event.clientY - box.top : event.clientX - box.left;
-  const offset = Math.min(width, Math.max(0, coordinate));
-  const tooltip = get('seek-preview');
-  tooltip.textContent = formatTime(video.duration * offset / width);
-  tooltip.hidden = false;
-  const half = tooltip.offsetWidth / 2;
-  tooltip.style.left = `${Math.min(width - half, Math.max(half, offset))}px`;
+  const rotatedStage = stage.classList.contains('rotated');
+  const offset = rotatedStage ? event.clientY - box.top : event.clientX - box.left;
+  const length = rotatedStage ? box.height : box.width;
+  return length ? Math.min(1, Math.max(0, offset / length)) : 0;
 }
+
+function seekPreview(event, scrub = false) {
+  if (!ready) return;
+  const fraction = seekFraction(event);
+  const time = video.duration * fraction;
+  const tooltip = get('seek-preview');
+  tooltip.textContent = formatTime(time);
+  tooltip.hidden = false;
+  const width = seek.clientWidth;
+  const half = tooltip.offsetWidth / 2;
+  tooltip.style.left = `${Math.min(width - half, Math.max(half, fraction * width))}px`;
+  if (scrub) seekTo(time);
+}
+
 seek.oninput = () => seekTo(Number(seek.value));
-seek.addEventListener('pointermove', seekPreview);
+seek.addEventListener('pointermove', event => seekPreview(event, seek.hasPointerCapture(event.pointerId)));
 seek.addEventListener('pointerdown', event => {
+  if (!ready || !event.isPrimary || event.button !== 0) return;
+  event.preventDefault();
+  seek.focus({ preventScroll: true });
+  seek.setPointerCapture(event.pointerId);
   dragging = true;
   get('timeline').classList.add('dragging');
-  seekPreview(event);
+  seekPreview(event, true);
 });
 seek.addEventListener('pointerleave', () => {
   if (!dragging) get('seek-preview').hidden = true;
 });
-for (const event of ['pointerup', 'pointercancel']) {
-  window.addEventListener(event, () => {
-    if (!dragging) return;
-    dragging = false;
-    get('timeline').classList.remove('dragging');
-    get('seek-preview').hidden = true;
-    showControls();
-  });
-}
+seek.addEventListener('pointerup', event => {
+  if (seek.hasPointerCapture(event.pointerId)) seekPreview(event, true);
+});
+seek.addEventListener('lostpointercapture', () => {
+  dragging = false;
+  get('timeline').classList.remove('dragging');
+  get('seek-preview').hidden = true;
+  showControls();
+});
 
 player.addEventListener('pointermove', event => {
   if (event.pointerType === 'mouse') showControls();
 });
-controls.addEventListener('pointerleave', showControls);
+controls.addEventListener('pointerleave', event => {
+  if (event.pointerType === 'mouse') showControls();
+});
 controls.addEventListener('focusin', showControls);
-controls.addEventListener('focusout', showControls);
+controls.addEventListener('focusout', () => {
+  if (keyboardNavigation) showControls();
+});
 video.addEventListener('pointerup', event => {
   if (!ready || event.button !== 0) return;
   if (!menu.hidden) {
@@ -879,8 +935,12 @@ video.addEventListener('pointerup', event => {
     return;
   }
   lastTap = { side, at: now };
-  if (video.paused || player.classList.contains('controls-hidden')) showControls();
-  else player.classList.add('controls-hidden');
+  const keepPausedControls = video.paused && !rotated;
+  if (keepPausedControls || player.classList.contains('controls-hidden')) showControls();
+  else {
+    clearTimeout(hideTimer);
+    player.classList.add('controls-hidden');
+  }
 });
 
 document.addEventListener('pointerdown', event => {
@@ -893,6 +953,10 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) savePosition();
 });
 document.addEventListener('fullscreenchange', updateFullscreen);
+document.addEventListener('webkitfullscreenchange', updateFullscreen);
+window.addEventListener('resize', resizeFullscreen);
+window.visualViewport?.addEventListener('resize', resizeFullscreen);
+screen.orientation?.addEventListener?.('change', resizeFullscreen);
 
 document.addEventListener('keydown', event => {
   if (event.key === 'Tab') keyboardNavigation = true;
