@@ -3,12 +3,16 @@ import { driveMediaUrl, parseDriveLink } from './drive.mjs';
 const get = id => document.getElementById(id);
 const video = get('video');
 const player = get('player');
+const stage = get('stage');
 const controls = get('controls');
 const seek = get('seek');
 const volume = get('volume');
 const status = get('status');
 const input = get('drive-url');
-const link = get('drive-link');
+const title = get('video-title');
+const addDialog = get('add-dialog');
+const spinner = get('buffer-spinner');
+const slowPrompt = get('slow-prompt');
 const menu = get('playback-menu');
 const preview = get('preview');
 const settings = get('settings');
@@ -31,6 +35,18 @@ let flashTimer;
 let rippleAnimation;
 let dragging = false;
 let keyboardNavigation = false;
+let statusTimer;
+let lastPositionSave = -Infinity;
+let metadataRequest;
+let queue = readJSON('queue', []);
+let waitingForBuffer = false;
+let bufferTimer;
+let stalls = [];
+let promptDismissed = false;
+let previewWasPlaying = false;
+let rotated = false;
+let nativeOrientation = false;
+let rotationPending = false;
 
 function read(key) {
   try {
@@ -71,15 +87,52 @@ function position(id) {
   return Number.isFinite(value) ? Math.max(0, value) : 0;
 }
 
-function savePosition() {
-  if (ready && Number.isFinite(video.currentTime)) write(`position:${current.id}`, video.currentTime);
+function savePosition(force = true) {
+  if (!ready || !Number.isFinite(video.currentTime)) return;
+  const now = performance.now();
+  if (!force && now - lastPositionSave < 5000) return;
+  lastPositionSave = now;
+  write(`position:${current.id}`, video.currentTime);
 }
 
-function updateHistory(duration) {
+function showStatus(message) {
+  clearTimeout(statusTimer);
+  status.textContent = message;
+  status.classList.toggle('visible', Boolean(message));
+  if (message) statusTimer = setTimeout(() => status.classList.remove('visible'), 2000);
+}
+
+function displayTitle(value) {
+  title.textContent = value;
+  title.title = value;
+}
+
+async function loadTitle(file) {
+  metadataRequest?.abort();
+  metadataRequest = undefined;
+  if (!apiKey) return;
+  const request = new AbortController();
+  metadataRequest = request;
+  const url = new URL(`https://www.googleapis.com/drive/v3/files/${file.id}`);
+  url.search = new URLSearchParams({ fields: 'name', key: apiKey });
+  try {
+    const headers = file.resourceKey ? { 'X-Goog-Drive-Resource-Keys': `${file.id}/${file.resourceKey}` } : {};
+    const response = await fetch(url, { signal: request.signal, headers });
+    if (!response.ok) return;
+    const { name } = await response.json();
+    if (!name || request.signal.aborted || current !== file) return;
+    displayTitle(name);
+    updateHistory(undefined, name);
+  } catch {
+    // Metadata is optional and never gates media playback.
+  }
+}
+
+function updateHistory(duration, name) {
   const history = readJSON('history', []);
   const entry = history.find(item => item.id === current.id);
   write('history', JSON.stringify([
-    { id: current.id, url: current.view, duration: duration ?? entry?.duration ?? 0 },
+    { id: current.id, url: current.view, name: name ?? entry?.name, duration: duration ?? entry?.duration ?? 0 },
     ...history.filter(item => item.id !== current.id),
   ].slice(0, 30)));
 }
@@ -93,15 +146,15 @@ function renderHistory() {
     empty.textContent = 'Recently opened videos will appear here.';
     list.append(empty);
   }
-  for (const { id, url, duration } of history) {
+  for (const { id, url, duration, name } of history) {
     const item = document.createElement('button');
     const title = document.createElement('span');
     const clock = document.createElement('small');
     const progress = document.createElement('progress');
-    const saved = position(id);
+    const saved = ready && id === current.id ? video.currentTime : position(id);
     item.className = 'history-item';
     item.type = 'button';
-    title.textContent = url.replace(/^https:\/\//, '');
+    title.textContent = name || url.replace(/^https:\/\//, '');
     item.title = url;
     clock.textContent = duration ? `${formatTime(saved)} / ${formatTime(duration)}` : formatTime(saved);
     progress.max = duration || 1;
@@ -117,6 +170,78 @@ function renderHistory() {
     list.append(item);
   }
 }
+
+function renderQueue() {
+  const list = get('queue-list');
+  list.replaceChildren();
+  get('queue-section').hidden = !queue.length;
+  const names = new Map(readJSON('history', []).map(item => [item.id, item.name]));
+  for (const { id, url } of queue) {
+    const row = document.createElement('li');
+    const line = document.createElement('div');
+    const play = document.createElement('button');
+    const remove = get('add-dialog').querySelector('[data-close]').cloneNode(true);
+    remove.removeAttribute('data-close');
+    remove.setAttribute('aria-label', 'Remove from queue');
+    play.className = 'history-item';
+    play.type = 'button';
+    const label = document.createElement('span');
+    label.textContent = names.get(id) || `Drive video · ${id.slice(-8)}`;
+    play.title = url;
+    play.append(label);
+    play.onclick = () => playQueued(id);
+    remove.onclick = () => setQueue(queue.filter(item => item.id !== id));
+    line.append(play, remove);
+    row.append(line);
+    list.append(row);
+  }
+}
+
+function setQueue(items) {
+  queue = items;
+  const saved = write('queue', JSON.stringify(queue));
+  renderQueue();
+  return saved;
+}
+
+function playQueued(id) {
+  const item = queue.find(entry => entry.id === id);
+  if (!item || !loadVideo(item.url, true)) return;
+  setQueue(queue.filter(entry => entry.id !== id));
+  addDialog.close();
+  player.focus({ preventScroll: true });
+}
+
+get('add-link').onclick = () => {
+  get('queue-status').textContent = '';
+  renderQueue();
+  addDialog.showModal();
+};
+
+get('queue-form').onsubmit = event => {
+  event.preventDefault();
+  const field = get('queue-links');
+  const lines = field.value.trim().split(/\s+/);
+  let files;
+  try {
+    files = lines.map(parseDriveLink);
+  } catch {
+    get('queue-status').textContent = 'Use valid Google Drive file links, one per line.';
+    return;
+  }
+  const playNow = event.submitter?.value === 'play';
+  const first = playNow ? files.shift() : null;
+  const items = new Map(queue.map(item => [item.id, item]));
+  for (const file of files) items.set(file.id, { id: file.id, url: file.view });
+  if (first) items.delete(first.id);
+  const saved = setQueue([...items.values()]);
+  field.value = '';
+  get('queue-status').textContent = saved ? 'Queue saved.' : 'Queue available for this session.';
+  if (first && loadVideo(first.view, true)) {
+    addDialog.close();
+    player.focus({ preventScroll: true });
+  }
+};
 
 function setIcon(button, icon, label) {
   button.querySelector('use').setAttribute('href', `#i-${icon}`);
@@ -136,7 +261,7 @@ function flash(icon, message) {
 function showControls() {
   player.classList.remove('controls-hidden');
   clearTimeout(hideTimer);
-  if (!ready || video.paused) return;
+  if (!ready || video.paused || waitingForBuffer) return;
   hideTimer = setTimeout(() => {
     const hovered = matchMedia('(hover: hover)').matches && controls.matches(':hover');
     const keyboardFocus = keyboardNavigation && controls.contains(document.activeElement);
@@ -187,7 +312,6 @@ function seekTo(time) {
   if (!ready) return;
   video.currentTime = Math.min(video.duration, Math.max(0, time));
   renderTime();
-  savePosition();
 }
 
 function skip(seconds) {
@@ -201,13 +325,74 @@ async function startPlayback() {
   try {
     await video.play();
   } catch (error) {
-    if (error.name === 'NotAllowedError') status.textContent = 'Press Play to continue.';
-    else if (error.name !== 'AbortError') status.textContent = 'Playback could not start. Try Play again.';
+    if (error.name === 'NotAllowedError') showStatus('Press Play to continue.');
+    else if (error.name !== 'AbortError') showStatus('Playback could not start. Try Play again.');
   }
 }
 
+function syncPlayButton() {
+  const paused = video.paused && !waitingForBuffer;
+  setIcon(get('play'), paused ? 'play' : 'pause', paused ? 'Play' : 'Pause');
+}
+
+function stopRecovery() {
+  waitingForBuffer = false;
+  clearInterval(bufferTimer);
+  spinner.hidden = true;
+  syncPlayButton();
+}
+
+function resetStalls() {
+  stopRecovery();
+  stalls = [];
+  promptDismissed = false;
+  slowPrompt.hidden = true;
+}
+
+function checkBuffer() {
+  if (!waitingForBuffer || video.seeking) return;
+  const time = video.currentTime;
+  const target = Math.min(3.5, video.duration - time);
+  for (let index = 0; index < video.buffered.length; index++) {
+    if (video.buffered.start(index) <= time + 0.05 &&
+        video.buffered.end(index) - time >= target - 0.05) {
+      stopRecovery();
+      startPlayback();
+      return;
+    }
+  }
+}
+
+video.addEventListener('waiting', () => {
+  if (video.paused || !preview.hidden) return;
+  spinner.hidden = false;
+  if (!ready || video.seeking || waitingForBuffer) return;
+  const now = performance.now();
+  stalls = stalls.filter(time => now - time <= 20000);
+  stalls.push(now);
+  if (stalls.length > 2 && !promptDismissed) slowPrompt.hidden = false;
+  waitingForBuffer = true;
+  video.pause();
+  syncPlayButton();
+  showControls();
+  bufferTimer = setInterval(checkBuffer, 250);
+});
+
+for (const event of ['progress', 'canplay', 'seeked']) video.addEventListener(event, checkBuffer);
+video.addEventListener('playing', () => { spinner.hidden = true; });
+get('slow-dismiss').onclick = () => {
+  promptDismissed = true;
+  slowPrompt.hidden = true;
+};
+get('slow-enable').onclick = () => enablePreview();
+
 function togglePlayback() {
   if (!ready) return;
+  if (waitingForBuffer) {
+    stopRecovery();
+    savePosition();
+    return;
+  }
   if (video.paused) startPlayback();
   else video.pause();
 }
@@ -223,26 +408,70 @@ function toggleMute() {
   flash(video.muted ? 'mute' : 'volume', video.muted ? 'Muted' : `${Math.round(video.volume * 100)}%`);
 }
 
+function isFullscreen() {
+  return document.fullscreenElement === stage || stage.classList.contains('expanded');
+}
+
 function updateFullscreen() {
-  const active = document.fullscreenElement === player || player.classList.contains('expanded');
+  if (!isFullscreen() && rotated) clearRotation();
+  const active = isFullscreen();
   setIcon(get('fullscreen'), active ? 'exitfull' : 'full', active ? 'Exit fullscreen' : 'Fullscreen');
 }
 
-async function toggleFullscreen() {
-  if (document.fullscreenElement === player) {
-    await document.exitFullscreen();
-    return;
-  }
-  if (!player.classList.contains('expanded') && player.requestFullscreen) {
+function clearRotation() {
+  rotated = false;
+  if (nativeOrientation) screen.orientation?.unlock?.();
+  nativeOrientation = false;
+  stage.classList.remove('rotated');
+  get('rotate').setAttribute('aria-pressed', 'false');
+}
+
+async function enterFullscreen() {
+  if (isFullscreen()) return;
+  if (stage.requestFullscreen) {
     try {
-      await player.requestFullscreen();
+      await stage.requestFullscreen();
+      updateFullscreen();
       return;
     } catch {
-      // Use the expanded stage on devices without element fullscreen.
+      // Expand the stage when element fullscreen is unavailable.
     }
   }
-  player.classList.toggle('expanded');
+  stage.classList.add('expanded');
   updateFullscreen();
+}
+
+async function toggleFullscreen() {
+  if (isFullscreen()) {
+    clearRotation();
+    if (document.fullscreenElement === stage) await document.exitFullscreen();
+    else stage.classList.remove('expanded');
+    updateFullscreen();
+  } else await enterFullscreen();
+}
+
+async function toggleRotation() {
+  if (rotationPending) return;
+  if (rotated) {
+    clearRotation();
+    return;
+  }
+  rotationPending = true;
+  try {
+    await enterFullscreen();
+    if (!isFullscreen()) return;
+    rotated = true;
+    get('rotate').setAttribute('aria-pressed', 'true');
+    try {
+      await screen.orientation.lock('landscape');
+      if (rotated && isFullscreen()) nativeOrientation = true;
+      else screen.orientation?.unlock?.();
+    } catch {
+      if (rotated && isFullscreen()) stage.classList.add('rotated');
+    }
+  } finally {
+    rotationPending = false;
+  }
 }
 
 function toggleTheater() {
@@ -296,6 +525,7 @@ function leavePreview() {
 
 function loadSource(option, time, autoplay, fallback, message) {
   const source = option === 'original' ? current : parseDriveLink(qualityLinks[option]);
+  resetStalls();
   pending = { time, autoplay, fallback, message };
   quality = option;
   ready = false;
@@ -303,11 +533,10 @@ function loadSource(option, time, autoplay, fallback, message) {
   video.pause();
   video.hidden = false;
   get('empty').hidden = true;
-  status.textContent = 'Loading video…';
+  showStatus('Loading video…');
   renderQuality();
   renderBuffered();
   video.src = driveMediaUrl(source, apiKey);
-  video.load();
 }
 
 function loadVideo(value, autoplay = false) {
@@ -315,20 +544,28 @@ function loadVideo(value, autoplay = false) {
   try {
     next = parseDriveLink(value);
   } catch {
-    status.textContent = 'Enter a link to a Google Drive video file.';
+    showStatus('Enter a link to a Google Drive video file.');
     return false;
+  }
+  const sameFile = current?.view === next.view;
+  if (sameFile && ready) {
+    if (!preview.hidden) resumeNative();
+    else if (autoplay && video.paused && !waitingForBuffer) startPlayback();
+    return true;
   }
   savePosition();
   leavePreview();
   setMenu(false);
   current = next;
+  lastPositionSave = -Infinity;
   originalHeight = 0;
   get('quality-form').reset();
   qualityLinks = readJSON(`quality:${current.id}`, {});
   write('last-video', next.view);
   updateHistory();
-  link.href = next.view;
-  link.hidden = false;
+  const knownName = readJSON('history', []).find(item => item.id === next.id)?.name;
+  displayTitle(knownName || 'Drive video');
+  loadTitle(next);
   loadSource('original', position(current.id), autoplay);
   return true;
 }
@@ -336,21 +573,21 @@ function loadVideo(value, autoplay = false) {
 function switchQuality(option) {
   if (!ready) return;
   const time = video.currentTime;
-  const autoplay = !video.paused;
+  const autoplay = waitingForBuffer || !video.paused;
   const fallback = quality;
   savePosition();
   loadSource(option, time, autoplay, fallback);
 }
 
 function enablePreview() {
-  if (!ready) return;
+  if (!ready || !preview.hidden) return;
   savePosition();
+  previewWasPlaying = waitingForBuffer || !video.paused;
+  stopRecovery();
+  slowPrompt.hidden = true;
   setMenu(false);
-  ready = false;
-  pending = undefined;
+  video.pause();
   controls.disabled = true;
-  video.removeAttribute('src');
-  video.load();
   video.hidden = true;
   const url = new URL(current.view);
   url.pathname = url.pathname.replace(/\/view$/, '/preview');
@@ -358,13 +595,26 @@ function enablePreview() {
   preview.hidden = false;
   get('preview-bar').hidden = false;
   get('data-saver').setAttribute('aria-checked', 'true');
-  status.textContent = 'Drive preview is active.';
+  showStatus('');
   get('return-native').focus();
 }
 
-get('return-native').onclick = () => {
+function resumeNative() {
   leavePreview();
-  loadSource(quality, position(current.id), false, quality === 'original' ? undefined : 'original');
+  resetStalls();
+  video.hidden = false;
+  controls.disabled = !ready;
+  showControls();
+  if (!ready || video.error) {
+    loadSource(quality, position(current.id), previewWasPlaying, quality === 'original' ? undefined : 'original');
+    return;
+  }
+  showStatus(`Resumed at ${formatTime(video.currentTime)}`);
+  if (previewWasPlaying) startPlayback();
+}
+
+get('return-native').onclick = () => {
+  resumeNative();
   player.focus({ preventScroll: true });
 };
 
@@ -391,18 +641,22 @@ video.addEventListener('loadedmetadata', () => {
   video.playbackRate = rate;
   ready = true;
   controls.disabled = false;
+  get('load-form').hidden = true;
+  get('add-link').hidden = false;
+  title.hidden = false;
   get('pip').disabled = !(document.pictureInPictureEnabled && video.requestPictureInPicture) &&
     !video.webkitSupportsPresentationMode?.('picture-in-picture');
   renderTime();
   renderBuffered();
   renderQuality();
   showControls();
-  status.textContent = message || (time > 0 ? `Resumed at ${formatTime(video.currentTime)}.` : '');
+  showStatus(message || (time > 0 ? `Resumed at ${formatTime(video.currentTime)}` : ''));
   if (autoplay) startPlayback();
 });
 
 function handleSourceError() {
   if (!current || !preview.hidden) return;
+  stopRecovery();
   savePosition();
   ready = false;
   controls.disabled = true;
@@ -413,9 +667,9 @@ function handleSourceError() {
     return;
   }
   setMenu(false);
-  status.textContent = apiKey
+  showStatus(apiKey
     ? 'Playback failed. Check the API key, Drive sharing, and video format.'
-    : 'Drive could not stream this link without a key. Add a Google Drive API key in Settings to retry.';
+    : 'Add a Google Drive API key in Settings to retry.');
   if (!apiKey && !settings.open) settings.showModal();
 }
 
@@ -425,12 +679,17 @@ for (const event of ['timeupdate', 'seeked', 'pause', 'ended']) {
   video.addEventListener(event, () => {
     if (!ready) return;
     renderTime();
-    savePosition();
+    if (event !== 'seeked') savePosition(event !== 'timeupdate');
   });
 }
+video.addEventListener('ended', () => {
+  const next = queue.find(item => item.id !== current?.id);
+  if (next) playQueued(next.id);
+});
 for (const event of ['play', 'pause', 'ended']) {
   video.addEventListener(event, () => {
-    setIcon(get('play'), video.paused ? 'play' : 'pause', video.paused ? 'Play' : 'Pause');
+    if (video.paused && !waitingForBuffer) spinner.hidden = true;
+    syncPlayButton();
     showControls();
   });
 }
@@ -446,9 +705,10 @@ function setKey(value) {
   get('settings-status').textContent = saved
     ? (apiKey ? 'API key saved.' : 'API key removed.')
     : 'Browser storage is unavailable.';
-  if (current && preview.hidden) {
-    savePosition();
-    settings.close();
+  if (!current) return;
+  settings.close();
+  loadTitle(current);
+  if (!ready && preview.hidden) {
     loadSource(quality, position(current.id), false, quality === 'original' ? undefined : 'original');
   }
 }
@@ -465,7 +725,6 @@ get('key-toggle').onclick = () => {
   settings.showModal();
 };
 get('history-toggle').onclick = () => {
-  savePosition();
   renderHistory();
   get('history').showModal();
 };
@@ -486,6 +745,7 @@ get('ahead').onclick = () => skip(10);
 get('mute').onclick = toggleMute;
 volume.oninput = () => changeVolume(Number(volume.value));
 get('fullscreen').onclick = toggleFullscreen;
+get('rotate').onclick = toggleRotation;
 get('theater').onclick = toggleTheater;
 get('pip').onclick = togglePiP;
 get('playback-settings').onclick = () => setMenu(menu.hidden);
@@ -552,12 +812,15 @@ for (const mode of ['fit', 'fill']) {
 function seekPreview(event) {
   if (!ready) return;
   const box = seek.getBoundingClientRect();
-  const offset = Math.min(box.width, Math.max(0, event.clientX - box.left));
+  const rotationFallback = stage.classList.contains('rotated');
+  const width = seek.offsetWidth;
+  const coordinate = rotationFallback ? event.clientY - box.top : event.clientX - box.left;
+  const offset = Math.min(width, Math.max(0, coordinate));
   const tooltip = get('seek-preview');
-  tooltip.textContent = formatTime(video.duration * offset / box.width);
+  tooltip.textContent = formatTime(video.duration * offset / width);
   tooltip.hidden = false;
   const half = tooltip.offsetWidth / 2;
-  tooltip.style.left = `${Math.min(box.width - half, Math.max(half, offset))}px`;
+  tooltip.style.left = `${Math.min(width - half, Math.max(half, offset))}px`;
 }
 seek.oninput = () => seekTo(Number(seek.value));
 seek.addEventListener('pointermove', seekPreview);
@@ -596,7 +859,9 @@ video.addEventListener('pointerup', event => {
     return;
   }
   const bounds = video.getBoundingClientRect();
-  const fraction = (event.clientX - bounds.left) / bounds.width;
+  const fraction = stage.classList.contains('rotated')
+    ? (event.clientY - bounds.top) / bounds.height
+    : (event.clientX - bounds.left) / bounds.width;
   const side = fraction < 1 / 3 ? -1 : fraction > 2 / 3 ? 1 : 0;
   const now = performance.now();
   if (side && lastTap?.side === side && now - lastTap.at < 330) {
@@ -622,7 +887,8 @@ document.addEventListener('pointerdown', event => {
   keyboardNavigation = false;
   if (!menu.hidden && !event.target.closest('#playback-menu, #playback-settings')) setMenu(false);
 });
-window.addEventListener('pagehide', savePosition);
+window.addEventListener('pagehide', () => savePosition());
+window.addEventListener('beforeunload', () => savePosition());
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) savePosition();
 });
@@ -635,8 +901,8 @@ document.addEventListener('keydown', event => {
     if (!menu.hidden) {
       setMenu(false);
       get('playback-settings').focus();
-    } else if (player.classList.contains('expanded')) {
-      player.classList.remove('expanded');
+    } else if (stage.classList.contains('expanded')) {
+      stage.classList.remove('expanded');
       updateFullscreen();
     }
   }
