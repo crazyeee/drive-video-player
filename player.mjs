@@ -121,6 +121,11 @@ function loadVideo(value) {
   get('elapsed').textContent = '0:00';
   get('duration').textContent = '0:00';
   current = next;
+  try {
+    localStorage.setItem('drive-player:last-video', next.view);
+  } catch {
+    // Playback still works when storage is disabled.
+  }
   sourceIndex = 0;
   link.href = current.view;
   link.hidden = false;
@@ -133,6 +138,7 @@ function loadVideo(value) {
 get('load-form').addEventListener('submit', event => {
   event.preventDefault();
   loadVideo(input.value);
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
 });
 
 video.addEventListener('loadedmetadata', () => {
@@ -214,3 +220,14 @@ document.addEventListener('keydown', event => {
   event.preventDefault();
   if (!event.repeat || key.startsWith('Arrow')) actions[key]();
 });
+
+let lastVideo;
+try {
+  lastVideo = localStorage.getItem('drive-player:last-video');
+} catch {
+  // A new link can still be entered when storage is disabled.
+}
+if (lastVideo) {
+  input.value = lastVideo;
+  loadVideo(lastVideo);
+}
