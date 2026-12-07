@@ -148,6 +148,7 @@ function loadVideo(value) {
   link.href = current.view;
   link.hidden = false;
   showNativePlayer();
+  localButton.hidden = false;
   get('empty').hidden = true;
   status.textContent = 'Loading video…';
   loadSource();
@@ -217,6 +218,10 @@ localFile.onchange = () => {
   const file = localFile.files[0];
   localFile.value = '';
   if (!file || !current) return;
+  savePosition();
+  ready = false;
+  controls.disabled = true;
+  clearLocalSource();
   showNativePlayer();
   localSource = URL.createObjectURL(file);
   video.src = localSource;
