@@ -8,8 +8,8 @@ label { display: block; margin-bottom: .55rem; font-size: .9rem; }
 .input-row, .buttons, .timeline, .feedback { display: flex; align-items: center; gap: .55rem; }
 .input-row { margin-bottom: 1.2rem; align-items: stretch; }
 input, button, select { font: inherit; }
-#drive-url, button, select { border: 1px solid #444750; border-radius: 8px; background: #202227; color: inherit; min-height: 44px; padding: .5rem .72rem; }
-#drive-url { min-width: 0; flex: 1; }
+#drive-url, #api-key, button, select { border: 1px solid #444750; border-radius: 8px; background: #202227; color: inherit; min-height: 44px; padding: .5rem .72rem; }
+#drive-url, #api-key { min-width: 0; flex: 1; }
 #drive-url::placeholder { color: #9da0ab; }
 button:not(:disabled), select:not(:disabled) { cursor: pointer; }
 button:hover:enabled, select:hover:enabled { background: #343742; }
@@ -39,4 +39,9 @@ kbd { border: 1px solid #444750; border-radius: 4px; padding: .05em .35em; }
 #player:fullscreen .screen, #player.expanded .screen { flex: 1; aspect-ratio: auto; }
 @media (pointer: coarse) { .shortcuts { display: none; } }
 @media (max-width: 460px) { #volume { flex: 1; } #fullscreen { margin-left: 0; } }
-iframe { width: 100%; height: 100%; border: 0; }
+#settings { margin: 0 0 1.2rem; }
+#settings summary { width: max-content; cursor: pointer; padding-block: .5rem; }
+#settings form { padding: .75rem; border: 1px solid #353841; border-radius: 8px; }
+#settings .input-row { margin-bottom: .5rem; }
+#settings p { margin: .35rem 0 0; color: #c4c7d1; font-size: .85rem; }
+#settings-status:empty { display: none; }

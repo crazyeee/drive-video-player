@@ -11,13 +11,20 @@ export function parseDriveLink(value) {
   const id = match ? decodeURIComponent(match[1]) : downloadPath ? url.searchParams.get('id') : null;
   if (!id || !/^[\w-]+$/.test(id)) throw new Error('Enter a link to a Google Drive video file.');
   const resourceKey = url.searchParams.get('resourcekey');
-  const download = new URL('https://drive.usercontent.google.com/download');
-  download.search = new URLSearchParams({ id, export: 'download', confirm: 't' });
-  const alternate = new URL('https://drive.google.com/uc');
-  alternate.search = new URLSearchParams({ id, export: 'download' });
   const view = new URL(`https://drive.google.com/file/d/${id}/view`);
-  if (resourceKey) {
-    for (const target of [download, alternate, view]) target.searchParams.set('resourcekey', resourceKey);
+  if (resourceKey) view.searchParams.set('resourcekey', resourceKey);
+  return { id, resourceKey, view: view.href };
+}
+
+export function driveMediaUrl({ id, resourceKey }, apiKey) {
+  if (apiKey) {
+    const media = new URL(`https://www.googleapis.com/drive/v3/files/${id}`);
+    media.search = new URLSearchParams({ alt: 'media', key: apiKey });
+    return media.href;
   }
-  return { id, sources: [download.href, alternate.href], view: view.href };
+
+  const media = new URL('https://drive.usercontent.google.com/download');
+  media.search = new URLSearchParams({ id, export: 'download', confirm: 't' });
+  if (resourceKey) media.searchParams.set('resourcekey', resourceKey);
+  return media.href;
 }

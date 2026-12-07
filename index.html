@@ -18,10 +18,21 @@
         <button type="submit" class="primary">Load video</button>
       </div>
     </form>
+    <details id="settings">
+      <summary>Settings</summary>
+      <form id="settings-form" autocomplete="off">
+        <label for="api-key">Google Drive API key</label>
+        <div class="input-row">
+          <input id="api-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="key-help">
+          <button type="submit">Save key</button>
+        </div>
+        <p id="key-help">Enable Google Drive API in your Google Cloud project. The key is saved in this browser and sent to Google for playback. Save an empty field to remove it.</p>
+        <p id="settings-status" role="status"></p>
+      </form>
+    </details>
     <section id="player" aria-label="Video player">
       <div class="screen">
         <video id="video" playsinline preload="metadata" hidden aria-label="Google Drive video"></video>
-        <iframe id="preview" title="Google Drive preview" allow="autoplay; fullscreen" allowfullscreen hidden></iframe>
         <div id="empty">
           <svg width="52" height="52" viewBox="0 0 52 52" aria-hidden="true">
             <rect x="1" y="1" width="50" height="50" rx="14" fill="none" stroke="currentColor"/>
@@ -55,8 +66,6 @@
     <div class="feedback">
       <p id="status" role="status">Use a video shared as “Anyone with the link.”</p>
       <a id="drive-link" target="_blank" rel="noopener noreferrer" hidden>Open in Drive</a>
-      <button id="local-button" type="button" hidden>Choose downloaded video</button>
-      <input id="local-file" type="file" accept="video/*,.m4v,.mkv" hidden>
     </div>
     <p class="shortcuts"><kbd>Space</kbd> Play/pause <kbd>←</kbd> <kbd>→</kbd> Skip 10s <kbd>M</kbd> Mute <kbd>F</kbd> Fullscreen</p>
   </main>

@@ -1,4 +1,4 @@
-import { parseDriveLink } from './drive.mjs';
+import { driveMediaUrl, parseDriveLink } from './drive.mjs';
 
 const get = id => document.getElementById(id);
 const video = get('video');
@@ -13,13 +13,20 @@ const mute = get('mute');
 const volume = get('volume');
 const speed = get('speed');
 const fullscreen = get('fullscreen');
+const settings = get('settings');
+const keyInput = get('api-key');
+const settingsStatus = get('settings-status');
+const apiKeyStorageKey = 'drive-player:api-key';
+let apiKey = '';
 let current;
-let sourceIndex = 0;
 let ready = false;
-let localSource;
-const preview = get('preview');
-const localButton = get('local-button');
-const localFile = get('local-file');
+
+try {
+  apiKey = localStorage.getItem(apiKeyStorageKey) || '';
+} catch {
+  // Public links can still be tried when storage is unavailable.
+}
+keyInput.value = apiKey;
 
 function formatTime(value) {
   const seconds = Math.floor(value);
@@ -104,24 +111,6 @@ async function toggleFullscreen() {
   updateFullscreen();
 }
 
-function loadSource() {
-  video.src = current.sources[sourceIndex];
-  video.load();
-}
-
-function showNativePlayer() {
-  preview.hidden = true;
-  preview.removeAttribute('src');
-  localButton.hidden = true;
-  video.hidden = false;
-}
-
-function clearLocalSource() {
-  if (!localSource) return;
-  URL.revokeObjectURL(localSource);
-  localSource = undefined;
-}
-
 function loadVideo(value) {
   let next;
   try {
@@ -134,7 +123,6 @@ function loadVideo(value) {
   ready = false;
   controls.disabled = true;
   video.pause();
-  clearLocalSource();
   seek.value = 0;
   get('elapsed').textContent = '0:00';
   get('duration').textContent = '0:00';
@@ -144,14 +132,13 @@ function loadVideo(value) {
   } catch {
     // Playback still works when storage is disabled.
   }
-  sourceIndex = 0;
   link.href = current.view;
   link.hidden = false;
-  showNativePlayer();
-  localButton.hidden = false;
+  video.hidden = false;
   get('empty').hidden = true;
   status.textContent = 'Loading video…';
-  loadSource();
+  video.src = driveMediaUrl(current, apiKey);
+  video.load();
 }
 
 get('load-form').addEventListener('submit', event => {
@@ -181,21 +168,10 @@ video.addEventListener('error', () => {
   savePosition();
   ready = false;
   controls.disabled = true;
-  if (!localSource && ++sourceIndex < current.sources.length) {
-    loadSource();
-    return;
-  }
-  const failedLocalFile = Boolean(localSource);
-  clearLocalSource();
-  const embed = new URL(current.view);
-  embed.pathname = embed.pathname.replace(/\/view$/, '/preview');
-  preview.src = embed.href;
-  preview.hidden = false;
-  video.hidden = true;
-  localButton.hidden = false;
-  status.textContent = failedLocalFile
-    ? 'This browser could not play the selected file. Try an H.264 MP4.'
-    : 'Drive preview is active. To use custom controls and save your place, download the video in Drive and choose the file here.';
+  settings.open = true;
+  status.textContent = apiKey
+    ? 'Playback failed. Check the API key, Drive API access, file sharing, and video format.'
+    : 'Drive could not stream this link without a key. Add a Google Drive API key in Settings to retry.';
 });
 
 for (const event of ['timeupdate', 'seeked', 'pause', 'ended']) {
@@ -213,21 +189,20 @@ video.addEventListener('volumechange', () => {
   volume.value = video.muted ? 0 : video.volume;
 });
 
-localButton.onclick = () => localFile.click();
-localFile.onchange = () => {
-  const file = localFile.files[0];
-  localFile.value = '';
-  if (!file || !current) return;
-  savePosition();
-  ready = false;
-  controls.disabled = true;
-  clearLocalSource();
-  showNativePlayer();
-  localSource = URL.createObjectURL(file);
-  video.src = localSource;
-  video.load();
-  status.textContent = 'Loading video…';
-};
+get('settings-form').addEventListener('submit', event => {
+  event.preventDefault();
+  const nextKey = keyInput.value.trim();
+  try {
+    if (nextKey) localStorage.setItem(apiKeyStorageKey, nextKey);
+    else localStorage.removeItem(apiKeyStorageKey);
+    settingsStatus.textContent = nextKey ? 'API key saved.' : 'API key removed.';
+  } catch {
+    settingsStatus.textContent = 'Browser storage is unavailable. The key can be used until you close this page.';
+  }
+  apiKey = nextKey;
+  keyInput.value = apiKey;
+  if (current) loadVideo(current.view);
+});
 
 window.addEventListener('pagehide', savePosition);
 document.addEventListener('visibilitychange', () => {
@@ -249,7 +224,7 @@ document.addEventListener('keydown', event => {
     updateFullscreen();
   }
   if (!ready || event.altKey || event.ctrlKey || event.metaKey ||
-      event.target.closest('input, select, textarea, button, a, [contenteditable]')) return;
+      event.target.closest('input, select, textarea, button, a, summary, [contenteditable]')) return;
   const actions = {
     ' ': togglePlayback,
     k: togglePlayback,
